@@ -8,7 +8,7 @@ import {
   Mail, Lock, Eye, EyeOff, User, ArrowRight, Loader2,
   CheckCircle2, Network,
 } from "lucide-react";
-import { signup } from "@/lib/auth";
+import { signup, loginWithGoogle, loginWithGitHub, resendVerification } from "@/lib/auth";
 import { useAppStore } from "@/lib/store";
 import { toast } from "sonner";
 
@@ -29,14 +29,12 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 const PASSWORD_RULES = [
-  { label: "8+ characters",   test: (p: string) => p.length >= 8 },
+  { label: "8+ characters",    test: (p: string) => p.length >= 8 },
   { label: "Uppercase letter", test: (p: string) => /[A-Z]/.test(p) },
-  { label: "Number",          test: (p: string) => /[0-9]/.test(p) },
+  { label: "Number",           test: (p: string) => /[0-9]/.test(p) },
 ];
 
-/* ────────────────────────────────────────────────────────────────
-   Professional 3D Depth-sorted Particle Canvas (shared logic)
-──────────────────────────────────────────────────────────────── */
+/* ─── 3D Particle Canvas ─── */
 function ParticleBg() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -149,17 +147,7 @@ function ParticleBg() {
   );
 }
 
-/* ─── Helpers ─── */
-function OrDivider() {
-  return (
-    <div className="flex items-center gap-3 my-4">
-      <div className="flex-1 h-px bg-[#1e2438]" />
-      <span className="text-[11px] text-slate-600 uppercase tracking-widest">or sign up with email</span>
-      <div className="flex-1 h-px bg-[#1e2438]" />
-    </div>
-  );
-}
-
+/* ─── Icons ─── */
 function GithubIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -179,9 +167,10 @@ function GoogleIcon({ className }: { className?: string }) {
   );
 }
 
-function OAuthButton({
-  onClick, icon, label, loading,
-}: { onClick: () => void; icon: React.ReactNode; label: string; loading?: boolean }) {
+/* ─── Sub-components ─── */
+function OAuthButton({ onClick, icon, label, loading }: {
+  onClick: () => void; icon: React.ReactNode; label: string; loading?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -225,15 +214,69 @@ function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, 
   );
 }
 
+/* ─── Verify Email Banner ─── */
+function VerifyEmailBanner({ email, onResend }: { email: string; onResend: () => Promise<void> }) {
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  async function handleResend() {
+    setResending(true);
+    try {
+      await onResend();
+      setCooldown(60);
+      toast.success("Verification email sent!");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to resend");
+    } finally {
+      setResending(false);
+    }
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.97 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-5 text-center"
+    >
+      <div className="w-12 h-12 rounded-full bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center mx-auto mb-3">
+        <Mail className="w-5 h-5 text-indigo-400" />
+      </div>
+      <p className="text-sm font-semibold text-indigo-300 mb-1">Verify your email</p>
+      <p className="text-xs text-slate-500 leading-relaxed mb-3">
+        We sent a verification link to{" "}
+        <span className="text-slate-300">{email}</span>.{" "}
+        Click it to activate your account, then{" "}
+        <Link href="/login" className="text-indigo-400 hover:text-indigo-300 transition-colors">
+          sign in
+        </Link>.
+      </p>
+      <button
+        type="button"
+        onClick={handleResend}
+        disabled={resending || cooldown > 0}
+        className="text-xs text-indigo-400 hover:text-indigo-300 disabled:opacity-40 transition-colors cursor-pointer"
+      >
+        {resending ? "Sending…" : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend verification email"}
+      </button>
+    </motion.div>
+  );
+}
+
 /* ─── Page ─── */
 export default function Signup() {
-  const [, navigate] = useLocation();
   const setUser = useAppStore((s) => s.setUser);
   const [showPw, setShowPw] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pw, setPw] = useState("");
   const [githubLoading, setGithubLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -241,23 +284,35 @@ export default function Signup() {
 
   async function onSubmit(data: FormData) {
     try {
-      const user = await signup(data.name, data.email, data.password);
+      const { user, requiresVerification } = await signup(data.name, data.email, data.password);
+
+      if (requiresVerification) {
+        // Don't log them in yet — show verify banner
+        setPendingVerifyEmail(data.email);
+        toast.success("Account created! Please check your email to verify.");
+        return;
+      }
+
+      // If backend skips verification (e.g. dev mode), log straight in
       setUser(user);
-      toast.success("Account created! Let's visualize some code.");
-      navigate("/");
+      toast.success(`Welcome, ${user.name}! Let's visualize some code.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Signup failed");
     }
   }
 
+  async function handleResendVerification() {
+    if (pendingVerifyEmail) await resendVerification(pendingVerifyEmail);
+  }
+
   function handleGithub() {
-    setGithubLoading(true);
-    window.location.href = "/api/auth/github";
+    try { setGithubLoading(true); loginWithGitHub(); }
+    catch { toast.error("Failed to redirect to GitHub"); setGithubLoading(false); }
   }
 
   function handleGoogle() {
-    setGoogleLoading(true);
-    window.location.href = "/api/auth/google";
+    try { setGoogleLoading(true); loginWithGoogle(); }
+    catch { toast.error("Failed to redirect to Google"); setGoogleLoading(false); }
   }
 
   return (
@@ -297,154 +352,169 @@ export default function Signup() {
         >
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-px bg-gradient-to-r from-transparent via-violet-500/55 to-transparent pointer-events-none" />
 
-          <div className="mb-6">
-            <h2 className="text-[1.35rem] font-bold text-white">Create account</h2>
-            <p className="text-slate-500 text-sm mt-1">Start visualizing code for free</p>
-          </div>
-
-          {/* OAuth */}
-          <div className="grid grid-cols-2 gap-3">
-            <OAuthButton
-              onClick={handleGithub}
-              loading={githubLoading}
-              icon={<GithubIcon className="w-4 h-4 text-slate-300" />}
-              label="GitHub"
+          {/* Show verify banner OR the form */}
+          {pendingVerifyEmail ? (
+            <VerifyEmailBanner
+              email={pendingVerifyEmail}
+              onResend={handleResendVerification}
             />
-            <OAuthButton
-              onClick={handleGoogle}
-              loading={googleLoading}
-              icon={<GoogleIcon className="w-4 h-4" />}
-              label="Google"
-            />
-          </div>
+          ) : (
+            <>
+              <div className="mb-6">
+                <h2 className="text-[1.35rem] font-bold text-white">Create account</h2>
+                <p className="text-slate-500 text-sm mt-1">Start visualizing code for free</p>
+              </div>
 
-          <OrDivider />
+              {/* OAuth */}
+              <div className="grid grid-cols-2 gap-3">
+                <OAuthButton
+                  onClick={handleGithub}
+                  loading={githubLoading}
+                  icon={<GithubIcon className="w-4 h-4 text-slate-300" />}
+                  label="GitHub"
+                />
+                <OAuthButton
+                  onClick={handleGoogle}
+                  loading={googleLoading}
+                  icon={<GoogleIcon className="w-4 h-4" />}
+                  label="Google"
+                />
+              </div>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
-            <div>
-              <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
-                Full name
-              </label>
-              <GlowInput
-                icon={User}
-                type="text"
-                placeholder="Jane Smith"
-                autoComplete="name"
-                error={errors.name?.message}
-                {...register("name")}
-              />
-            </div>
+              {/* Divider */}
+              <div className="flex items-center gap-3 my-4">
+                <div className="flex-1 h-px bg-[#1e2438]" />
+                <span className="text-[11px] text-slate-600 uppercase tracking-widest">or sign up with email</span>
+                <div className="flex-1 h-px bg-[#1e2438]" />
+              </div>
 
-            <div>
-              <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
-                Email address
-              </label>
-              <GlowInput
-                icon={Mail}
-                type="email"
-                placeholder="you@example.com"
-                autoComplete="email"
-                error={errors.email?.message}
-                {...register("email")}
-              />
-            </div>
+              <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
+                <div>
+                  <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
+                    Full name
+                  </label>
+                  <GlowInput
+                    icon={User}
+                    type="text"
+                    placeholder="Jane Smith"
+                    autoComplete="name"
+                    error={errors.name?.message}
+                    {...register("name")}
+                  />
+                </div>
 
-            <div>
-              <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
-                Password
-              </label>
-              <GlowInput
-                icon={Lock}
-                type={showPw ? "text" : "password"}
-                placeholder="Create a strong password"
-                autoComplete="new-password"
-                error={errors.password?.message}
-                right={
-                  <button type="button" onClick={() => setShowPw(!showPw)} className="text-slate-600 hover:text-slate-400 transition-colors">
-                    {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
-                {...register("password", { onChange: (e: any) => setPw(e.target.value) })}
-              />
-              {pw.length > 0 && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  className="mt-2 flex gap-3 flex-wrap"
+                <div>
+                  <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
+                    Email address
+                  </label>
+                  <GlowInput
+                    icon={Mail}
+                    type="email"
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    error={errors.email?.message}
+                    {...register("email")}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
+                    Password
+                  </label>
+                  <GlowInput
+                    icon={Lock}
+                    type={showPw ? "text" : "password"}
+                    placeholder="Create a strong password"
+                    autoComplete="new-password"
+                    error={errors.password?.message}
+                    right={
+                      <button type="button" onClick={() => setShowPw(!showPw)} className="text-slate-600 hover:text-slate-400 transition-colors">
+                        {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    }
+                    {...register("password", { onChange: (e: any) => setPw(e.target.value) })}
+                  />
+                  {pw.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      className="mt-2 flex gap-3 flex-wrap"
+                    >
+                      {PASSWORD_RULES.map((rule) => {
+                        const ok = rule.test(pw);
+                        return (
+                          <span
+                            key={rule.label}
+                            className="flex items-center gap-1 text-[11px] transition-colors"
+                            style={{ color: ok ? "#34d399" : "#475569" }}
+                          >
+                            <CheckCircle2 className="w-3 h-3" /> {rule.label}
+                          </span>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
+                    Confirm password
+                  </label>
+                  <GlowInput
+                    icon={Lock}
+                    type={showConfirm ? "text" : "password"}
+                    placeholder="Repeat your password"
+                    autoComplete="new-password"
+                    error={errors.confirmPassword?.message}
+                    right={
+                      <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="text-slate-600 hover:text-slate-400 transition-colors">
+                        {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    }
+                    {...register("confirmPassword")}
+                  />
+                </div>
+
+                <motion.button
+                  type="submit"
+                  disabled={isSubmitting}
+                  whileHover={{ scale: isSubmitting ? 1 : 1.015 }}
+                  whileTap={{ scale: isSubmitting ? 1 : 0.975 }}
+                  className="relative w-full h-12 rounded-xl font-semibold text-sm text-white overflow-hidden mt-2 disabled:opacity-60 cursor-pointer"
+                  style={{
+                    background: "linear-gradient(135deg, #5a5fef 0%, #8b5cf6 60%, #a855f7 100%)",
+                    boxShadow: "0 4px 28px rgba(99,102,241,0.42), 0 1px 0 rgba(255,255,255,0.1) inset",
+                  }}
                 >
-                  {PASSWORD_RULES.map((rule) => {
-                    const ok = rule.test(pw);
-                    return (
-                      <span
-                        key={rule.label}
-                        className="flex items-center gap-1 text-[11px] transition-colors"
-                        style={{ color: ok ? "#34d399" : "#475569" }}
-                      >
-                        <CheckCircle2 className="w-3 h-3" /> {rule.label}
-                      </span>
-                    );
-                  })}
-                </motion.div>
-              )}
-            </div>
+                  <motion.span
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background: "linear-gradient(105deg,transparent 40%,rgba(255,255,255,0.11) 50%,transparent 60%)",
+                      backgroundSize: "200% 100%",
+                    }}
+                    animate={{ backgroundPosition: ["200% 0", "-200% 0"] }}
+                    transition={{ duration: 2.5, repeat: Infinity, ease: "linear" }}
+                  />
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin mx-auto" />
+                  ) : (
+                    <span className="relative flex items-center justify-center gap-2">
+                      Create account <ArrowRight className="w-4 h-4" />
+                    </span>
+                  )}
+                </motion.button>
+              </form>
 
-            <div>
-              <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">
-                Confirm password
-              </label>
-              <GlowInput
-                icon={Lock}
-                type={showConfirm ? "text" : "password"}
-                placeholder="Repeat your password"
-                autoComplete="new-password"
-                error={errors.confirmPassword?.message}
-                right={
-                  <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="text-slate-600 hover:text-slate-400 transition-colors">
-                    {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
-                {...register("confirmPassword")}
-              />
-            </div>
-
-            <motion.button
-              type="submit"
-              disabled={isSubmitting}
-              whileHover={{ scale: isSubmitting ? 1 : 1.015 }}
-              whileTap={{ scale: isSubmitting ? 1 : 0.975 }}
-              className="relative w-full h-12 rounded-xl font-semibold text-sm text-white overflow-hidden mt-2 disabled:opacity-60 cursor-pointer"
-              style={{
-                background: "linear-gradient(135deg, #5a5fef 0%, #8b5cf6 60%, #a855f7 100%)",
-                boxShadow: "0 4px 28px rgba(99,102,241,0.42), 0 1px 0 rgba(255,255,255,0.1) inset",
-              }}
-            >
-              <motion.span
-                className="absolute inset-0 pointer-events-none"
-                style={{
-                  background: "linear-gradient(105deg,transparent 40%,rgba(255,255,255,0.11) 50%,transparent 60%)",
-                  backgroundSize: "200% 100%",
-                }}
-                animate={{ backgroundPosition: ["200% 0", "-200% 0"] }}
-                transition={{ duration: 2.5, repeat: Infinity, ease: "linear" }}
-              />
-              {isSubmitting ? (
-                <Loader2 className="w-4 h-4 animate-spin mx-auto" />
-              ) : (
-                <span className="relative flex items-center justify-center gap-2">
-                  Create account <ArrowRight className="w-4 h-4" />
-                </span>
-              )}
-            </motion.button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-[#1a1a30] text-center">
-            <p className="text-sm text-slate-600">
-              Already have an account?{" "}
-              <Link href="/login" className="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors">
-                Sign in →
-              </Link>
-            </p>
-          </div>
+              <div className="mt-6 pt-5 border-t border-[#1a1a30] text-center">
+                <p className="text-sm text-slate-600">
+                  Already have an account?{" "}
+                  <Link href="/login" className="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors">
+                    Sign in →
+                  </Link>
+                </p>
+              </div>
+            </>
+          )}
         </motion.div>
 
         <p className="text-center text-xs text-slate-800 mt-5">

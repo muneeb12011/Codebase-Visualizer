@@ -2,19 +2,46 @@ const BASE = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/$/, "")
   : "";
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+// ========================
+// GENERIC HELPERS
+// ========================
+async function request<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    credentials: "include", // ✅ send cookies always
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
   });
+
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
+    const err = await res.json().catch(() => ({
+      error: res.statusText,
+    }));
     throw new Error(err?.error ?? `HTTP ${res.status}`);
   }
+
   return res.json();
 }
 
+function get<T>(path: string): Promise<T> {
+  return request<T>(path, { method: "GET" });
+}
+
+function post<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+// ========================
+// TYPES
+// ========================
 export interface GraphNode {
   id: string;
   language: string;
@@ -84,14 +111,35 @@ export interface FileDetails {
   content: string;
 }
 
+// ========================
+// API METHODS
+// ========================
 export const api = {
-  analyze(repoUrl: string, branch?: string | null): Promise<AnalysisResult> {
-    return post("/api/analysis/analyze", { repoUrl, branch: branch ?? null });
+  analyze(
+    repoUrl: string,
+    branch?: string | null
+  ): Promise<AnalysisResult> {
+    return post("/api/analysis/analyze", {
+      repoUrl,
+      branch: branch ?? null,
+    });
   },
-  getFile(repoUrl: string, branch: string | null, filePath: string, isCircular = false): Promise<FileDetails> {
-    return post("/api/analysis/file", { repoUrl, branch, filePath, isCircular });
+
+  getFile(
+    repoUrl: string,
+    branch: string | null,
+    filePath: string,
+    isCircular = false
+  ): Promise<FileDetails> {
+    return post("/api/analysis/file", {
+      repoUrl,
+      branch,
+      filePath,
+      isCircular,
+    });
   },
+
   healthz(): Promise<{ status: string }> {
-    return fetch(`${BASE}/api/healthz`).then((r) => r.json());
+    return get("/api/healthz");
   },
 };

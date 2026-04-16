@@ -6,9 +6,9 @@ import { z } from "zod";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Mail, Lock, Eye, EyeOff, ArrowRight, Loader2,
-  Network, GitBranch, Shield, Zap, BarChart3,
+  Network, GitBranch, Shield, Zap, BarChart3, CheckCircle2,
 } from "lucide-react";
-import { login } from "@/lib/auth";
+import { login, loginWithGoogle, loginWithGitHub, resendVerification } from "@/lib/auth";
 import { useAppStore } from "@/lib/store";
 import { toast } from "sonner";
 
@@ -30,10 +30,7 @@ const FEATURES = [
 ];
 const TITLES = ["Dependencies", "Complexity", "Architecture", "Code Health"];
 
-/* ────────────────────────────────────────────────────────────────
-   Professional 3D Depth-sorted Particle Canvas
-   Replaces the old GraphCanvasBg component entirely.
-──────────────────────────────────────────────────────────────── */
+/* ─── 3D Particle Canvas ─── */
 function ParticleBg() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -84,10 +81,8 @@ function ParticleBg() {
 
     function draw() {
       ctx.clearRect(0, 0, W, H);
-
       const sorted = [...pts].sort((a, b) => b.z - a.z);
 
-      // Connections
       for (let i = 0; i < sorted.length; i++) {
         const pi = project(sorted[i]);
         for (let j = i + 1; j < sorted.length; j++) {
@@ -106,13 +101,10 @@ function ParticleBg() {
         }
       }
 
-      // Nodes
       for (const p of sorted) {
         const { sx, sy, scale } = project(p);
         const r = p.r * scale * 1.6;
         const alpha = Math.min(1, scale * 1.1);
-
-        // Glow halo
         const grd = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 3.5);
         const hexA = Math.round(alpha * 55).toString(16).padStart(2, "0");
         grd.addColorStop(0, p.col + hexA);
@@ -121,8 +113,6 @@ function ParticleBg() {
         ctx.arc(sx, sy, r * 3.5, 0, Math.PI * 2);
         ctx.fillStyle = grd;
         ctx.fill();
-
-        // Solid core
         const coreA = Math.round(alpha * 230).toString(16).padStart(2, "0");
         ctx.beginPath();
         ctx.arc(sx, sy, r, 0, Math.PI * 2);
@@ -130,7 +120,6 @@ function ParticleBg() {
         ctx.fill();
       }
 
-      // Update
       for (const p of pts) {
         p.x += p.vx; p.y += p.vy; p.z += p.vz;
         if (p.x > 600 || p.x < -600) p.vx *= -1;
@@ -141,10 +130,7 @@ function ParticleBg() {
       animId = requestAnimationFrame(draw);
     }
 
-    resize();
-    init();
-    draw();
-
+    resize(); init(); draw();
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
     return () => { cancelAnimationFrame(animId); ro.disconnect(); };
@@ -159,17 +145,7 @@ function ParticleBg() {
   );
 }
 
-/* ─── Helpers ─── */
-function OrDivider() {
-  return (
-    <div className="flex items-center gap-3 my-4">
-      <div className="flex-1 h-px bg-[#1e2438]" />
-      <span className="text-[11px] text-slate-600 uppercase tracking-widest">or continue with email</span>
-      <div className="flex-1 h-px bg-[#1e2438]" />
-    </div>
-  );
-}
-
+/* ─── Icons ─── */
 function GithubIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -189,9 +165,10 @@ function GoogleIcon({ className }: { className?: string }) {
   );
 }
 
-function OAuthButton({
-  onClick, icon, label, loading,
-}: { onClick: () => void; icon: React.ReactNode; label: string; loading?: boolean }) {
+/* ─── Sub-components ─── */
+function OAuthButton({ onClick, icon, label, loading }: {
+  onClick: () => void; icon: React.ReactNode; label: string; loading?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -205,7 +182,7 @@ function OAuthButton({
   );
 }
 
-function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, inputRef, ...rest }: any) {
+function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, ...rest }: any) {
   const [focused, setFocused] = useState(false);
   return (
     <div>
@@ -216,7 +193,6 @@ function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, 
         />
         <Icon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-600 z-10 pointer-events-none" />
         <input
-          ref={inputRef}
           type={type}
           placeholder={placeholder}
           autoComplete={autoComplete}
@@ -236,45 +212,110 @@ function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, 
   );
 }
 
+/* ─── Verify Email Banner ─── */
+function VerifyEmailBanner({ email, onResend }: { email: string; onResend: () => Promise<void> }) {
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  async function handleResend() {
+    setResending(true);
+    try {
+      await onResend();
+      setCooldown(60);
+      toast.success("Verification email sent!");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to resend");
+    } finally {
+      setResending(false);
+    }
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -12 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-4 mb-5"
+    >
+      <div className="flex gap-3 items-start">
+        <CheckCircle2 className="w-5 h-5 text-indigo-400 mt-0.5 flex-shrink-0" />
+        <div className="flex-1">
+          <p className="text-sm font-semibold text-indigo-300 mb-1">Check your inbox</p>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            We sent a verification link to <span className="text-slate-300">{email}</span>. Click it to activate your account before signing in.
+          </p>
+          <button
+            type="button"
+            onClick={handleResend}
+            disabled={resending || cooldown > 0}
+            className="mt-2.5 text-xs text-indigo-400 hover:text-indigo-300 disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            {resending ? "Sending…" : cooldown > 0 ? `Resend in ${cooldown}s` : "Resend verification email"}
+          </button>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 /* ─── Page ─── */
 export default function Login() {
   const [, navigate] = useLocation();
   const setUser = useAppStore((s) => s.setUser);
+
   const [showPw, setShowPw] = useState(false);
   const [titleIndex, setTitleIndex] = useState(0);
   const [githubLoading, setGithubLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
 
   useEffect(() => {
     const iv = setInterval(() => setTitleIndex((i) => (i + 1) % TITLES.length), 2400);
     return () => clearInterval(iv);
   }, []);
 
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
+  const { register, handleSubmit, getValues, formState: { errors, isSubmitting } } = useForm<FormData>({
     resolver: zodResolver(schema),
   });
 
   async function onSubmit(data: FormData) {
     try {
       const user = await login(data.email, data.password, data.remember ?? false);
+      if ("emailVerified" in user && !user.emailVerified) {
+        setPendingVerifyEmail(data.email);
+        return;
+      }
       setUser(user);
       toast.success(`Welcome back, ${user.name}!`);
       navigate("/dashboard");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Login failed");
+    } catch (e: any) {
+      const msg: string = e?.message ?? "Login failed";
+      if (msg.toLowerCase().includes("verify") || msg.toLowerCase().includes("verified")) {
+        setPendingVerifyEmail(data.email);
+      } else {
+        toast.error(msg);
+      }
     }
   }
 
+  async function handleResendVerification() {
+    const email = pendingVerifyEmail ?? getValues("email");
+    await resendVerification(email);
+  }
+
   function handleGithub() {
-    setGithubLoading(true);
-    // Wire to your GitHub OAuth route
-    window.location.href = "/api/auth/github";
+    try { setGithubLoading(true); loginWithGitHub(); }
+    catch { toast.error("Failed to redirect to GitHub"); setGithubLoading(false); }
   }
 
   function handleGoogle() {
-    setGoogleLoading(true);
-    // Wire to your Google OAuth route
-    window.location.href = "/api/auth/google";
+    try { setGoogleLoading(true); loginWithGoogle(); }
+    catch { toast.error("Failed to redirect to Google"); setGoogleLoading(false); }
   }
 
   return (
@@ -351,8 +392,8 @@ export default function Login() {
           >
             {[
               { label: "Repos analyzed", value: "10K+" },
-              { label: "Languages", value: "12+" },
-              { label: "Avg health", value: "72/100" },
+              { label: "Languages",      value: "12+"  },
+              { label: "Avg health",     value: "72/100" },
             ].map((s) => (
               <div
                 key={s.label}
@@ -397,6 +438,14 @@ export default function Login() {
               <p className="text-slate-500 text-sm mt-1">Welcome back to your workspace</p>
             </div>
 
+            {/* Email verification banner */}
+            {pendingVerifyEmail && (
+              <VerifyEmailBanner
+                email={pendingVerifyEmail}
+                onResend={handleResendVerification}
+              />
+            )}
+
             {/* OAuth */}
             <div className="grid grid-cols-2 gap-3">
               <OAuthButton
@@ -413,8 +462,14 @@ export default function Login() {
               />
             </div>
 
-            <OrDivider />
+            {/* Divider */}
+            <div className="flex items-center gap-3 my-5">
+              <div className="flex-1 h-px bg-[#1e2438]" />
+              <span className="text-[11px] text-slate-600 uppercase tracking-widest">or continue with email</span>
+              <div className="flex-1 h-px bg-[#1e2438]" />
+            </div>
 
+            {/* Email/password form */}
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div>
                 <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">

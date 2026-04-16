@@ -8,7 +8,7 @@ import Dashboard from "@/pages/dashboard";
 import Analyze from "@/pages/analyze";
 import Summary from "@/pages/summary";
 import Login from "@/pages/login";
-import Signup from "@/pages/signup";
+// import Signup from "@/pages/signup"; // optional (can remove later)
 import Profile from "@/pages/profile";
 import NotFound from "@/pages/not-found";
 
@@ -34,6 +34,10 @@ function Page({ children }: { children: React.ReactNode }) {
 
 function Protected({ children }: { children: React.ReactNode }) {
   const user = useAppStore((s) => s.user);
+
+  // prevent flicker while loading user
+  if (user === undefined) return null;
+
   if (!user) return <Redirect to="/login" />;
   return <>{children}</>;
 }
@@ -43,8 +47,11 @@ export default function App() {
   const [location] = useLocation();
 
   useEffect(() => {
-    const u = getCurrentUser();
-    if (u) setUser(u);
+    async function loadUser() {
+      const u = await getCurrentUser();
+      if (u) setUser(u);
+    }
+    loadUser();
   }, [setUser]);
 
   return (
@@ -53,24 +60,34 @@ export default function App() {
         <Route path="/login">
           <Page><Login /></Page>
         </Route>
+
+        {/* Optional: remove signup later */}
+        {/* 
         <Route path="/signup">
           <Page><Signup /></Page>
         </Route>
+        */}
+
         <Route path="/dashboard">
           <Page><Protected><Dashboard /></Protected></Page>
         </Route>
+
         <Route path="/analyze">
           <Page><Protected><Analyze /></Protected></Page>
         </Route>
+
         <Route path="/summary">
           <Page><Protected><Summary /></Protected></Page>
         </Route>
+
         <Route path="/profile">
           <Page><Protected><Profile /></Protected></Page>
         </Route>
+
         <Route path="/">
           <Page><Home /></Page>
         </Route>
+
         <Route>
           <Page><NotFound /></Page>
         </Route>
