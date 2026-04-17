@@ -1,16 +1,18 @@
 import { useEffect } from "react";
 import { Switch, Route, useLocation, Redirect } from "wouter";
 import { AnimatePresence, motion } from "framer-motion";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, consumeTokenFromUrl } from "@/lib/auth";
 import { useAppStore } from "@/lib/store";
 import Home from "@/pages/home";
 import Dashboard from "@/pages/dashboard";
 import Analyze from "@/pages/analyze";
 import Summary from "@/pages/summary";
 import Login from "@/pages/login";
-// import Signup from "@/pages/signup"; // optional (can remove later)
 import Profile from "@/pages/profile";
 import NotFound from "@/pages/not-found";
+
+// Grab ?token= from OAuth redirect and store it before anything renders
+consumeTokenFromUrl();
 
 const pageVariants = {
   initial: { opacity: 0, y: 8 },
@@ -35,9 +37,7 @@ function Page({ children }: { children: React.ReactNode }) {
 function Protected({ children }: { children: React.ReactNode }) {
   const user = useAppStore((s) => s.user);
 
-  // prevent flicker while loading user
   if (user === undefined) return null;
-
   if (!user) return <Redirect to="/login" />;
   return <>{children}</>;
 }
@@ -60,13 +60,6 @@ export default function App() {
         <Route path="/login">
           <Page><Login /></Page>
         </Route>
-
-        {/* Optional: remove signup later */}
-        {/* 
-        <Route path="/signup">
-          <Page><Signup /></Page>
-        </Route>
-        */}
 
         <Route path="/dashboard">
           <Page><Protected><Dashboard /></Protected></Page>

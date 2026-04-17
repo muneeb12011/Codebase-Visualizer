@@ -1,6 +1,7 @@
-const BASE = import.meta.env.VITE_API_URL
-  ? import.meta.env.VITE_API_URL.replace(/\/$/, "")
-  : "";
+const BASE = (
+  import.meta.env.VITE_API_URL ||
+  "https://codebasebackend.vercel.app"
+).replace(/\/$/, "");
 
 // ========================
 // GENERIC HELPERS
