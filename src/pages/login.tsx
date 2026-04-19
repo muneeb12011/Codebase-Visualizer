@@ -182,7 +182,8 @@ function OAuthButton({ onClick, icon, label, loading }: {
   );
 }
 
-function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, ...rest }: any) {
+/* ─── FIXED: extract onBlur/onChange so RHF handlers aren't overwritten ─── */
+function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, onBlur, onChange, ...rest }: any) {
   const [focused, setFocused] = useState(false);
   return (
     <div>
@@ -197,7 +198,11 @@ function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, 
           placeholder={placeholder}
           autoComplete={autoComplete}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e); // ← call RHF's onBlur so touched state updates correctly
+          }}
+          onChange={onChange}
           className="w-full h-12 pl-10 pr-10 bg-[#0f0f1a]/80 border border-[#1e2438] rounded-xl text-sm text-slate-200 placeholder:text-slate-700 focus:outline-none transition-all"
           {...rest}
         />
@@ -292,7 +297,7 @@ export default function Login() {
       }
       setUser(user);
       toast.success(`Welcome back, ${user.name}!`);
-      navigate("/dashboard");
+      navigate("/"); // ← go to main page
     } catch (e: any) {
       const msg: string = e?.message ?? "Login failed";
       if (msg.toLowerCase().includes("verify") || msg.toLowerCase().includes("verified")) {
@@ -438,7 +443,6 @@ export default function Login() {
               <p className="text-slate-500 text-sm mt-1">Welcome back to your workspace</p>
             </div>
 
-            {/* Email verification banner */}
             {pendingVerifyEmail && (
               <VerifyEmailBanner
                 email={pendingVerifyEmail}
@@ -446,7 +450,6 @@ export default function Login() {
               />
             )}
 
-            {/* OAuth */}
             <div className="grid grid-cols-2 gap-3">
               <OAuthButton
                 onClick={handleGithub}
@@ -462,14 +465,12 @@ export default function Login() {
               />
             </div>
 
-            {/* Divider */}
             <div className="flex items-center gap-3 my-5">
               <div className="flex-1 h-px bg-[#1e2438]" />
               <span className="text-[11px] text-slate-600 uppercase tracking-widest">or continue with email</span>
               <div className="flex-1 h-px bg-[#1e2438]" />
             </div>
 
-            {/* Email/password form */}
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div>
                 <label className="text-[10px] text-slate-600 uppercase tracking-widest font-semibold mb-1.5 block">

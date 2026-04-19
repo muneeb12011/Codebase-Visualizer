@@ -15,16 +15,11 @@ export function clearToken() {
   localStorage.removeItem("auth_token");
 }
 
-/**
- * Call this once when the app mounts (e.g. in App.tsx or main.tsx).
- * If the URL contains ?token=..., save it to localStorage and strip it from the URL.
- */
 export function consumeTokenFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("token");
   if (token) {
     saveToken(token);
-    // Remove ?token= from the URL without triggering a reload
     params.delete("token");
     const newUrl =
       window.location.pathname +
@@ -71,7 +66,13 @@ export async function getCurrentUser(): Promise<User | null> {
       method: "GET",
       headers: authHeaders(),
     });
-    if (!res.ok) return null;
+
+    // FIX 1: clear bad token so user isn't stuck in auth loop
+    if (!res.ok) {
+      clearToken();
+      return null;
+    }
+
     return await res.json() as User;
   } catch {
     return null;
@@ -95,7 +96,6 @@ export async function login(
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Login failed");
 
-  // Email/password login — backend should return { token, user } or just user
   if (data.token) saveToken(data.token);
   return (data.user ?? data) as User;
 }
@@ -115,7 +115,12 @@ export async function signup(
   if (!res.ok) throw new Error(data.error || "Signup failed");
 
   if (data.token) saveToken(data.token);
-  return data;
+
+  // FIX 2: always return full expected shape
+  return {
+    user: data.user ?? data,
+    requiresVerification: data.requiresVerification ?? false,
+  };
 }
 
 // ========================
@@ -187,5 +192,6 @@ export async function logout() {
     // ignore
   }
   clearToken();
-  window.location.href = "/";
+  // FIX 3: go to /login not / to avoid redirect loop on protected routes
+  window.location.href = "/login";
 }

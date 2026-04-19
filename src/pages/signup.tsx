@@ -184,7 +184,8 @@ function OAuthButton({ onClick, icon, label, loading }: {
   );
 }
 
-function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, ...rest }: any) {
+/* ─── FIXED: extract onBlur/onChange so RHF handlers aren't overwritten ─── */
+function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, onBlur, onChange, ...rest }: any) {
   const [focused, setFocused] = useState(false);
   return (
     <div>
@@ -199,7 +200,11 @@ function GlowInput({ icon: Icon, type, placeholder, autoComplete, error, right, 
           placeholder={placeholder}
           autoComplete={autoComplete}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e); // ← call RHF's onBlur so touched state updates correctly
+          }}
+          onChange={onChange}
           className="w-full h-11 pl-10 pr-10 bg-[#0f0f1a]/80 border border-[#1e2438] rounded-xl text-sm text-slate-200 placeholder:text-slate-700 focus:outline-none transition-all"
           {...rest}
         />
@@ -271,6 +276,7 @@ function VerifyEmailBanner({ email, onResend }: { email: string; onResend: () =>
 /* ─── Page ─── */
 export default function Signup() {
   const setUser = useAppStore((s) => s.setUser);
+  const [, navigate] = useLocation();
   const [showPw, setShowPw] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pw, setPw] = useState("");
@@ -287,15 +293,15 @@ export default function Signup() {
       const { user, requiresVerification } = await signup(data.name, data.email, data.password);
 
       if (requiresVerification) {
-        // Don't log them in yet — show verify banner
         setPendingVerifyEmail(data.email);
         toast.success("Account created! Please check your email to verify.");
         return;
       }
 
-      // If backend skips verification (e.g. dev mode), log straight in
+      // Backend skipped verification (dev mode) — log straight in
       setUser(user);
       toast.success(`Welcome, ${user.name}! Let's visualize some code.`);
+      navigate("/");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Signup failed");
     }
@@ -352,7 +358,6 @@ export default function Signup() {
         >
           <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-px bg-gradient-to-r from-transparent via-violet-500/55 to-transparent pointer-events-none" />
 
-          {/* Show verify banner OR the form */}
           {pendingVerifyEmail ? (
             <VerifyEmailBanner
               email={pendingVerifyEmail}
@@ -365,7 +370,6 @@ export default function Signup() {
                 <p className="text-slate-500 text-sm mt-1">Start visualizing code for free</p>
               </div>
 
-              {/* OAuth */}
               <div className="grid grid-cols-2 gap-3">
                 <OAuthButton
                   onClick={handleGithub}
@@ -381,7 +385,6 @@ export default function Signup() {
                 />
               </div>
 
-              {/* Divider */}
               <div className="flex items-center gap-3 my-4">
                 <div className="flex-1 h-px bg-[#1e2438]" />
                 <span className="text-[11px] text-slate-600 uppercase tracking-widest">or sign up with email</span>
